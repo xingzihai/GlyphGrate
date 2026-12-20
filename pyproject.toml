@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glyphgrate"
+version = "4.0.0"
+description = "Two printed sheets, four glyphs, one viewing window"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "docs/THIRD_PARTY.md", "docs/Apache-2.0.txt"]
+authors = [{name = "xingzihai"}]
+dependencies = [
+    "numpy>=1.24",
+    "Pillow>=10",
+    "reportlab>=4",
+    "pypdf>=4",
+]
+
+[project.urls]
+Repository = "https://github.com/xingzihai/GlyphGrate"
+
+[project.scripts]
+glyphgrate = "glyphgrate.__main__:main"
+glyphgrate-verify = "glyphgrate.verify:main"
+
+[tool.setuptools]
+packages = ["glyphgrate"]
+
+[tool.setuptools.package-data]
+glyphgrate = ["viewer.html"]

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>叠字光栅 · GlyphGrate</title>
+<style>
+* { box-sizing:border-box }
+:root { color:#122b28; background:#f5f4eb; font:16px/1.5 system-ui,sans-serif; accent-color:#00755e }
+main { max-width:940px; padding:2rem 1.1rem; margin:auto }
+header,footer,.line { display:flex; justify-content:space-between; align-items:baseline; gap:.6rem; flex-wrap:wrap }
+header { padding-bottom:1rem; border-bottom:2px solid }
+h1 { margin:0; line-height:1.15; letter-spacing:-.04em; font-size:clamp(2rem,6vw,3.25rem) }
+small,output,footer { font:500 .84rem/1.5 ui-monospace,monospace }
+section { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(300px,1fr); gap:2rem; padding:1.6rem 0 }
+figure { min-width:0; margin:0 }
+canvas { display:block; width:100%; aspect-ratio:1; height:auto; background:white; image-rendering:pixelated }
+figcaption { font-size:.9rem; margin-top:.7rem }
+aside { display:grid; align-content:center; gap:1.1rem }
+h2 { font-size:.93rem; margin:0 0 .4rem; font-weight:600 }
+.buttons { display:flex; flex-wrap:wrap; gap:.4rem }
+button { border:1px solid #a7b1a8; border-radius:5px; font:inherit; color:inherit; background:transparent; padding:.48rem .75rem; min-height:44px; cursor:pointer }
+button[aria-pressed=true] { background:#075f51; color:white; border-color:#075f51; font-weight:600 }
+button:hover { border-color:#075f51 }
+#poses { display:grid; grid-template-columns:1fr 1fr }
+input[type=range] { margin:.45rem 0 0; width:100%; height:1.45rem }
+input[type=checkbox] { height:1.1rem; width:1.1rem; margin:0 .4rem 0 0; vertical-align:middle }
+footer { padding-top:1rem; border-top:1px solid #899992; line-height:1.8 }
+@media(max-width:700px) {
+  section { grid-template-columns:1fr; gap:1rem }
+  figure { width:min(100%,420px); justify-self:center }
+  main { padding-top:1rem }
+  aside { gap:.75rem }
+}
+</style>
+<main>
+<header><h1>GlyphGrate</h1><span>叠字光栅　/　A4</span></header>
+<section>
+<figure>
+  <canvas width="768" height="768" aria-label="中央读窗内的点阵叠印模拟"></canvas>
+  <figcaption class="line"><span id="mode"></span><small id="coverage" aria-live="polite"></small></figcaption>
+</figure>
+<aside>
+  <div><h2>底纹 · Pattern</h2><div class="buttons" id="editions"></div></div>
+  <div><h2>透明片 · Position</h2><div class="buttons" id="poses"></div></div>
+  <div><h2>图层 · Layers</h2><div class="buttons" id="layers"></div></div>
+  <label><span class="line"><span>01 → 04　上移</span><output for="travel" id="travelValue"></output></span>
+    <input type="range" min="0" max="100" value="0" id="travel"></label>
+  <label><span class="line"><span>横向误差 · Δx</span><output for="error" id="errorValue"></output></span>
+    <input type="range" min="-0.4" max="0.4" step="0.01" value="0" id="error"></label>
+  <label><input type="checkbox" id="boost" checked>单元对比增强 · Screen only</label>
+</aside>
+</section>
+<footer><span>162.56 × 162.56 mm · 192 × 192</span>
+<span>实物请打印成对的 PDF，关闭缩放与镜像。</span></footer>
+</main>
+<script>
+"use strict"
+const editions = /*DATA*/[]
+const get = id => document.getElementById(id)
+const canvas = document.querySelector("canvas")
+const context = canvas.getContext("2d")
+const travel = get("travel"), error = get("error"), boost = get("boost")
+const image = context.createImageData(768,768)
+for (const spec of editions) {
+  spec.masks = spec.masks.map(data => {
+    const bytes = atob(data)
+    return Uint8Array.from({length: spec.width*spec.height},
+      (_,i) => (bytes.charCodeAt(i>>3) >> (7-i%8)) & 1)
+  })
+}
+let edition = 0, pose = 0, layer = 2
+function buttons(id,labels,select) {
+  for (const [i,label] of labels.entries()) {
+    const b = document.createElement("button")
+    b.textContent = label
+    b.onclick = () => { select(i); paint() }
+    get(id).appendChild(b)
+  }
+}
+function select(id,index) {
+  Array.from(get(id).children).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===index)))
+}
+function updateTravel() {
+  pose = travel.valueAsNumber === 100 ? 3 : travel.valueAsNumber === 0 ? 0 : -1
+  paint()
+}
+function pixel(index,v) {
+  const c = Math.round(255*(1-v))
+  image.data[4*index] = image.data[4*index+1] = image.data[4*index+2] = c
+  image.data[4*index+3] = 255
+}
+function paint() {
+  const s = editions[edition], [a,b] = s.masks
+  const xShift = error.valueAsNumber/s.pitch
+  const lift = travel.valueAsNumber/100*s.step
+  const cols = 192/s.unit, totals = new Float64Array(24*cols)
+  const enhance = boost.checked && layer === 2
+  const w = s.width, h = s.height
+  // Integrate the continuous film displacement over each quarter-cell sample.
+  for (let y=0; y<768; y++) {
+    const row = 8+Math.floor(y/4)
+    let v = 8+y/4+lift-(pose===2 ? s.drop : 0)
+    if (pose===1) v = h-v-.25
+    const j = Math.floor(v), fy = Math.max(0,(v-j)*4-3)
+    for (let x=0; x<768; x++) {
+      const col = s.unit+Math.floor(x/4)
+      let black = layer===1 ? 0 : a[row*w+col]
+      if (!black && layer!==0) {
+        let u = s.unit+x/4-xShift
+        if (pose===1 || pose===2) u = w-u-.25
+        const i = Math.floor(u), fx = Math.max(0,(u-i)*4-3), pos = j*w+i
+        black = (1-fy)*((1-fx)*b[pos]+fx*b[pos+1])
+              + fy*((1-fx)*b[pos+w]+fx*b[pos+w+1])
+      }
+      totals[Math.floor(y/32)*cols+Math.floor(x/(4*s.unit))] += black/(128*s.unit)
+      if (!enhance) pixel(y*768+x,black)
+    }
+  }
+  if (enhance) {
+    const lo = Math.min(...totals), hi = Math.max(...totals)
+    const span = Math.max(hi-lo,s.contrast)
+    for (let y=0; y<768; y++) {
+      for (let x=0; x<768; x++) {
+        const v = totals[Math.floor(y/32)*cols+Math.floor(x/(4*s.unit))]
+        pixel(y*768+x,.5+.84*(v-(lo+hi)/2)/span)
+      }
+    }
+  }
+  context.putImageData(image,0,0)
+  select("editions",edition)
+  select("layers",layer)
+  select("poses",xShift || layer===0 ? -1 : pose)
+  boost.disabled = layer!==2
+  travel.disabled = error.disabled = layer===0
+  get("travelValue").textContent = travel.value+"% · "+(lift*s.pitch).toFixed(3)+" mm"
+  get("errorValue").textContent = error.valueAsNumber.toFixed(2)+" mm"
+  get("mode").textContent = enhance ? "单元增强 · Enhanced" : "原始点阵 · Raw"
+  get("coverage").textContent = "黑量 "+(100*totals.reduce((a,b)=>a+b,0)/totals.length).toFixed(2)+"%"
+}
+buttons("editions",editions.map(s=>s.name),i=>{edition=i})
+buttons("layers",["白纸 A","透明片 B","叠合 A+B"],i=>{layer=i})
+buttons("poses",["01　正放","02　转 180°","03　左右翻面","04　上移"],i=>{
+  pose=i
+  travel.value = i===3 ? 100 : 0
+  error.value = 0
+  layer=2
+})
+travel.oninput=updateTravel
+error.oninput=boost.onchange=paint
+paint()
+</script>
+</html>
